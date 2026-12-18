@@ -29,10 +29,18 @@ export default async function PicksPage() {
   // lock from three weeks ago and then fail to match it against this week's
   // games. Scoring was never affected — it groups by week before looking.
   const { data: spreads } = await db
-    .from("spread_picks").select("game_id, side, is_lock")
+    .from("spread_picks").select("game_id, side, is_lock, locked_spread, locked_price")
     .eq("profile_id", user!.id).eq("season", season).eq("week", week);
+
+  // The frozen numbers travel with the pick. Showing the live line next to a
+  // side someone already took is actively misleading — the line moves after
+  // you pick, and the page was displaying a spread nobody actually held.
   const spreadPicks = Object.fromEntries(
-    (spreads ?? []).map((s) => [s.game_id, s.side as "home" | "away"])
+    (spreads ?? []).map((s) => [s.game_id, {
+      side: s.side as "home" | "away",
+      spread: Number(s.locked_spread),
+      price: s.locked_price as number,
+    }])
   );
   const lockGameId = (spreads ?? []).find((s) => s.is_lock)?.game_id ?? null;
 
