@@ -10,6 +10,8 @@ type Game = {
   id: string; home: string; away: string; kickoff: string; locked: boolean;
   line: { home_spread: number; home_price: number; away_spread: number; away_price: number } | null;
 };
+export type MyPick = { side: "home" | "away"; spread: number; price: number };
+
 export type PropPick = {
   kind: "td" | "prop"; label: string; price: number;
   other_price: number | null; proof_url: string | null; game_id: string | null;
@@ -26,7 +28,7 @@ export default function PicksClient({
   lockGameId, tiebreakGuess,
 }: {
   games: Game[];
-  spreadPicks: Record<string, "home" | "away">;
+  spreadPicks: Record<string, MyPick>;
   propPicks: Partial<Record<"td" | "prop", PropPick>>;
   season: number; week: number; weeklyDeadlinePassed: boolean;
   lockGameId: string | null; tiebreakGuess: number | null;
@@ -50,7 +52,15 @@ export default function PicksClient({
    */
   function choose(gameId: string, side: "home" | "away") {
     const previous = picks[gameId];
-    setPicks((p) => ({ ...p, [gameId]: side })); // optimistic
+    const game = games.find((g) => g.id === gameId);
+    // Optimistic, using the line on screen. The server re-reads the latest
+    // snapshot and freezes that, so router.refresh brings back the truth.
+    const optimistic: MyPick = {
+      side,
+      spread: (side === "home" ? game?.line?.home_spread : game?.line?.away_spread) ?? 0,
+      price: (side === "home" ? game?.line?.home_price : game?.line?.away_price) ?? -110,
+    };
+    setPicks((p) => ({ ...p, [gameId]: optimistic }));
     setSaving((s) => ({ ...s, [gameId]: true }));
     setSaved((s) => ({ ...s, [gameId]: false }));
     setError("");
@@ -104,20 +114,32 @@ export default function PicksClient({
             </div>
             {(["away", "home"] as const).map((side) => {
               const team = side === "home" ? g.home : g.away;
-              const spread = side === "home" ? g.line?.home_spread : g.line?.away_spread;
-              const price = side === "home" ? g.line?.home_price : g.line?.away_price;
+              const mine = picks[g.id];
+              const taken = mine?.side === side;
+              // Your number on the side you took; the live market on the other.
+              const spread = taken
+                ? mine.spread
+                : side === "home" ? g.line?.home_spread : g.line?.away_spread;
+              const price = taken
+                ? mine.price
+                : side === "home" ? g.line?.home_price : g.line?.away_price;
+              const live = side === "home" ? g.line?.home_spread : g.line?.away_spread;
+              const moved = taken && live != null && live !== mine.spread;
               return (
                 <button
                   key={side}
                   className="pick"
-                  aria-pressed={picks[g.id] === side}
+                  aria-pressed={taken}
                   disabled={g.locked || !g.line}
                   onClick={() => choose(g.id, side)}
                 >
                   <span className="tm">{team}</span>
                   <span className="ln">
                     {spread != null ? fmtSpread(spread) : "—"}
-                    <small>{price != null ? formatAmerican(price) : "no line"}</small>
+                    <small>
+                      {price != null ? formatAmerican(price) : "no line"}
+                      {moved && ` · now ${fmtSpread(live!)}`}
+                    </small>
                   </span>
                 </button>
               );
@@ -292,7 +314,7 @@ function LockPicker({
   games, picks, lock, onChange, onError,
 }: {
   games: Game[];
-  picks: Record<string, "home" | "away">;
+  picks: Record<string, MyPick>;
   lock: string | null;
   onChange: (id: string | null) => void;
   onError: (msg: string) => void;
@@ -312,10 +334,12 @@ function LockPicker({
     if (!res.ok) { onChange(previous); onError(res.error); }
   }
 
-  const sideOf = (g: Game) =>
-    picks[g.id] === "home"
-      ? `${g.home} ${fmtSpread(g.line?.home_spread ?? 0)}`
-      : `${g.away} ${fmtSpread(g.line?.away_spread ?? 0)}`;
+  // Shows the number actually held, not whatever the market says now.
+  const sideOf = (g: Game) => {
+    const mine = picks[g.id];
+    const team = mine?.side === "home" ? g.home : g.away;
+    return `${team} ${fmtSpread(mine?.spread ?? 0)}`;
+  };
 
   // Once your lock's game has started it can't be moved — otherwise you could
   // watch it lose and shift the double somewhere else.
