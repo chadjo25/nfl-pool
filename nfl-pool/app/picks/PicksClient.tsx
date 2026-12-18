@@ -116,14 +116,17 @@ export default function PicksClient({
               const team = side === "home" ? g.home : g.away;
               const mine = picks[g.id];
               const taken = mine?.side === side;
-              // Your number on the side you took; the live market on the other.
-              const spread = taken
-                ? mine.spread
-                : side === "home" ? g.line?.home_spread : g.line?.away_spread;
-              const price = taken
-                ? mine.price
-                : side === "home" ? g.line?.home_price : g.line?.away_price;
               const live = side === "home" ? g.line?.home_spread : g.line?.away_spread;
+              const livePrice = side === "home" ? g.line?.home_price : g.line?.away_price;
+
+              // Your number on the side you took. On the other side, the live
+              // line while the game is still pickable — that's a real offer you
+              // could switch to — and nothing once it has kicked off, where a
+              // market number you can't act on only invites the question "why
+              // doesn't this match my spread?".
+              const showNumber = taken || !g.locked;
+              const spread = taken ? mine.spread : live;
+              const price = taken ? mine.price : livePrice;
               const moved = taken && live != null && live !== mine.spread;
               return (
                 <button
@@ -135,10 +138,12 @@ export default function PicksClient({
                 >
                   <span className="tm">{team}</span>
                   <span className="ln">
-                    {spread != null ? fmtSpread(spread) : "—"}
+                    {showNumber && spread != null ? fmtSpread(spread) : "—"}
                     <small>
-                      {price != null ? formatAmerican(price) : "no line"}
-                      {moved && ` · now ${fmtSpread(live!)}`}
+                      {showNumber
+                        ? price != null ? formatAmerican(price) : "no line"
+                        : "not picked"}
+                      {moved && ` · ${g.locked ? "closed" : "now"} ${fmtSpread(live!)}`}
                     </small>
                   </span>
                 </button>
